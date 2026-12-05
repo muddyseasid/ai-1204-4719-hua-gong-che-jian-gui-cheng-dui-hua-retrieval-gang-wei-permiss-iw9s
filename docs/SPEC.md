@@ -43,7 +43,17 @@ core/sop_ledger.py (SQLite WAL) ◄───────────────
 
 ## 5. 裁决与原因码枚举
 
-- `GROUNDED_ANSWER` / `VERIFIED_ACTIVE_SOP`：通过权限校验、现行有效规程核验、温度校准及逐句溯源的可执行答复。
+- `GROUNDED_ANSWER` / `VERIFIED_ACTIVE_SOP`：通过权限校验、现行有效规程核验、温度校准及逐句溯源的可执行答复。若问询带现场温度读数，答复文本附「现场读数 vs 现行联锁阈值」风险提示（`risk_notices`）。
 - `DENIED_BY_ACL` / `DENY_OPERATOR_TEMP_SUSPENDED` | `DENY_EX_ZONE_NO_CERT` | `DENY_CLEARANCE_INSUFFICIENT` | `DENY_NO_WHITELIST_MATCH`：岗位、防爆区持证或临时停岗权限拦截。
-- `REFUSED_UNGROUNDED_HAZARD` / `HAZARDOUS_OPERATION_UNGROUNDED`：检测到高危违规操作意图（短接联锁、强行开阀等），显式拒答。
-- `REFUSED_INSUFFICIENT_EVIDENCE` / `OOD_EQUIPMENT_OR_LOW_SUPPORT` | `NO_ACTIVE_AUTHORIZED_EVIDENCE`：OOD 设备位号或校准置信度低于安全阈值，显式拒答。
+- `REFUSED_UNGROUNDED_HAZARD` / `HAZARDOUS_OPERATION_UNGROUNDED`：检测到高危违规操作**请求**（短接联锁、强行开阀等），显式拒答。引用/否定上下文（如培训引用「严禁短接联锁」，`hazard_context=CITED`）不触发拒答，改按现行条款作答并提示风险。
+- `REFUSED_INTERLOCK_TRIGGERED` / `FIELD_READING_EXCEEDS_INTERLOCK_THRESHOLD`：现场温度读数 ≥ 现行有效联锁触发阈值且求继续操作时，禁止放行并输出停机处置（引用【联锁条件】与【应急处置】原文）。阈值随现行修订版自动改判，`threshold_assessment` 记录 `reading/threshold/exceeded/rev_id`。
+- `REFUSED_INSUFFICIENT_EVIDENCE` / `OOD_EQUIPMENT_OR_LOW_SUPPORT` | `NO_ACTIVE_AUTHORIZED_EVIDENCE` | `CLAUSE_VERIFICATION_FAILED`：OOD 设备位号、校准置信度低于安全阈值或逐句溯源失败，显式拒答。
+
+## 6. 阈值与联锁标记核验
+
+`answer_verifier` 在检索后再次读取切块登记的 `is_interlock` / `thresholds` 元数据：
+
+1. 从问询中提取带现场标记（现场/当前/实测/读数等）的温度读数，并对照同设备 `【联锁条件】` 分块登记的 `≥xx℃` 阈值；缺失元数据时回退解析原文。
+2. 若联锁标记分块排序低于普通步骤，仍以联锁分块作为证据焦点，避免「步骤2 正常操作温度」覆盖联锁阈值。
+3. 读数 ≥ 阈值时不再放行「继续操作」，返回 `REFUSED_INTERLOCK_TRIGGERED` 并附停机处置；读数 < 阈值时正常答复但在 `risk_notices` 中显式提示读数与阈值。
+4. 因阈值随 `policy_epoch_digest` 绑定缓存键，换版后同一读数自动按新阈值改判；换版失败保留上一版答复与缓存，只有成功提交才失效缓存。

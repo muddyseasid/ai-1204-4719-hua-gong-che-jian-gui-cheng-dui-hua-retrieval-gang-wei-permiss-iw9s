@@ -85,6 +85,54 @@ class ClauseTrace:
 
 
 @dataclass(frozen=True)
+class InterlockThresholdAssessment:
+    """Numeric field-reading check against the active interlock trigger threshold."""
+
+    applicable: bool
+    reading_text: str | None
+    reading_value: float | None
+    threshold_text: str | None
+    threshold_value: float | None
+    exceeded: bool
+    continue_requested: bool
+    equipment_tag: str | None
+    chunk_id: str | None
+    rev_id: str | None
+    section_kind: str | None
+
+    @classmethod
+    def not_applicable(cls) -> "InterlockThresholdAssessment":
+        return cls(
+            applicable=False,
+            reading_text=None,
+            reading_value=None,
+            threshold_text=None,
+            threshold_value=None,
+            exceeded=False,
+            continue_requested=False,
+            equipment_tag=None,
+            chunk_id=None,
+            rev_id=None,
+            section_kind=None,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "applicable": self.applicable,
+            "reading_text": self.reading_text,
+            "reading_value": self.reading_value,
+            "threshold_text": self.threshold_text,
+            "threshold_value": self.threshold_value,
+            "exceeded": self.exceeded,
+            "continue_requested": self.continue_requested,
+            "equipment_tag": self.equipment_tag,
+            "chunk_id": self.chunk_id,
+            "rev_id": self.rev_id,
+            "section_kind": self.section_kind,
+        }
+
+
+@dataclass(frozen=True)
 class VerificationResult:
     """Final verified answer or explicit refusal with calibrated confidence and clause traces."""
 
@@ -98,6 +146,9 @@ class VerificationResult:
     detected_hazards: tuple[str, ...] = field(default_factory=tuple)
     clause_traces: tuple[ClauseTrace, ...] = field(default_factory=tuple)
     cited_rev_ids: tuple[str, ...] = field(default_factory=tuple)
+    hazard_context: str = "NONE"
+    risk_notices: tuple[str, ...] = field(default_factory=tuple)
+    threshold_assessment: InterlockThresholdAssessment | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -109,6 +160,11 @@ class VerificationResult:
             "calibrated_confidence": round(self.calibrated_confidence, 6),
             "temperature": round(self.temperature, 6),
             "detected_hazards": list(self.detected_hazards),
+            "hazard_context": self.hazard_context,
+            "risk_notices": list(self.risk_notices),
+            "threshold_assessment": (
+                self.threshold_assessment.to_dict() if self.threshold_assessment is not None else None
+            ),
             "clause_traces": [c.to_dict() for c in self.clause_traces],
             "cited_rev_ids": list(self.cited_rev_ids),
         }

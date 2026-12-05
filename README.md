@@ -11,7 +11,7 @@
 - **岗位密级与防爆禁区权限仲裁 (`role_gatekeeper`)**：显式优先级表（`TEMP_SUSPEND_DENY > EX_ZONE_DENY > CLEARANCE_DENY > UNIT_ALLOW > DEFAULT_DENY`），规则顺序无关，在检索打分前硬裁剪越权工段规程。
 - **BM25 与工艺向量异构融合 (`dense_lex_merge`)**：融合 Okapi BM25 词法召回与 64 维化工工艺语义向量余弦召回，通过 RRF 与经验分位数排名实现常数倍缩放不变性。
 - **规程生效窗重叠检测与废止缓存失效 (`superseded_prune`)**：检测同规程多修订版生效时间窗重叠冲突，通过 SQLite WAL 事务与乐观锁版本号提交废止并写入墓碑表，同步作废陈旧检索缓存。
-- **温度缩放校准与高危操作拒答 (`answer_verifier`)**：在验证集上拟合温度参数 $T^*$ 降低 ECE 与 NLL，逐句溯源核对引用偏移，对短接联锁、强行开阀等无依据高危问询及 OOD 设备位号显式拒答。
+- **温度缩放校准、阈值核验与高危操作拒答 (`answer_verifier`)**：在验证集上拟合温度参数 $T^*$ 降低 ECE 与 NLL，逐句溯源核对引用偏移；切块登记的 `is_interlock` / `thresholds` 元数据参与核验——现场温度读数对照**现行有效**联锁阈值，达到/超过阈值且求继续操作时禁止放行并输出停机处置（阈值随修订版自动改判）；对短接联锁、强行开阀等**真实高危请求**及 OOD 设备位号显式拒答，而培训/条款**引用**「严禁短接联锁」等否定语境按现行条款作答并提示风险。
 - **安全笔录与哈希链留证 (`safety_transcript`)**：记录每轮问询的改写结果、岗位拦截原因码、废止剔除明细与引用偏移，使用 SHA-256 哈希链防篡改留证。
 
 ## 快速运行（纯 Python 3.11 标准库，零第三方依赖）
@@ -23,7 +23,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py" -v
 # 2. 运行基线 + 规程修订废止 + 缓存失效重算演示
 PYTHONPATH=src python3 -m sop_rag_sentinel.cli demo
 
-# 3. 运行脏数据与安全退化演示（越权、停岗、高危拒答、时间窗重叠、陈旧锁冲突）
+# 3. 运行脏数据与安全退化演示（越权、停岗、高危拒答、培训引用、现场超阈值停机、时间窗重叠、陈旧锁冲突）
 PYTHONPATH=src python3 -m sop_rag_sentinel.cli degraded
 
 # 4. 单轮问询 / 修订废止 / 岗位状态变更 / 笔录校验

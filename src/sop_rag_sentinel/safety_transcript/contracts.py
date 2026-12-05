@@ -104,6 +104,9 @@ class ShiftQueryResponse:
     superseded_pruned_rev_ids: tuple[str, ...]
     clause_traces: tuple[dict[str, Any], ...]
     record_hash: str
+    risk_notices: tuple[str, ...] = ()
+    hazard_context: str = "NONE"
+    threshold_assessment: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -124,4 +127,7 @@ class ShiftQueryResponse:
             "superseded_pruned_rev_ids": list(self.superseded_pruned_rev_ids),
             "clause_traces": list(self.clause_traces),
             "record_hash": self.record_hash,
+            "risk_notices": list(self.risk_notices),
+            "hazard_context": self.hazard_context,
+            "threshold_assessment": self.threshold_assessment,
         }

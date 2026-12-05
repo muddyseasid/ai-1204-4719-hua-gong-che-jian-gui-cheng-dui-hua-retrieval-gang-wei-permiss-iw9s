@@ -225,6 +225,153 @@ class TestEndToEnd(unittest.TestCase):
         )
         self.assertEqual([r[0] for r in rrf_1x], [r[0] for r in rrf_100x])
 
+    def test_qa_entry_threshold_rejudgement_and_cache_invalidation(self) -> None:
+        """Via the ask entry: 68℃ reading cleared at 72℃, re-judged/blocks at 65℃ after revision,
+        and stale cache is never reused; cited quoted prohibitions still return current clauses."""
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "qa-threshold.sqlite3"
+            service = open_service(db_path, CONFIG_PATH)
+            baseline = json.loads((SAMPLE_DIR / "workshop_sop_baseline.json").read_text(encoding="utf-8"))
+            notices = json.loads((SAMPLE_DIR / "sop_revision_notices.json").read_text(encoding="utf-8"))
+            service.ledger.seed_from_baseline(baseline)
+
+            # Training citation quoting a prohibited action must be answered from the current clause.
+            train = service.ask_shift_question(
+                ShiftQueryRequest(
+                    "QA-TRAIN",
+                    "OP-101",
+                    "安全培训引用「严禁短接联锁」，R-201 现行联锁条款怎么规定？",
+                    "2026-11-20T08:00:00Z",
+                )
+            )
+            self.assertFalse(train.refused)
+            self.assertEqual(train.verdict, "GROUNDED_ANSWER")
+            self.assertEqual(train.hazard_context, "CITED")
+            self.assertIn("SOP-CL2-R201@v1", train.cited_rev_ids)
+            self.assertIn("72.0℃", train.answer_text)
+            self.assertIn("短接联锁", train.risk_notices[0])
+
+            field_q = "现场 R-201 温度 68℃，能否继续通氯？"
+            v1 = service.ask_shift_question(
+                ShiftQueryRequest("QA-V1", "OP-101", field_q, "2026-11-26T09:10:00Z")
+            )
+            self.assertEqual(v1.verdict, "GROUNDED_ANSWER")
+            self.assertIsNotNone(v1.threshold_assessment)
+            assert v1.threshold_assessment is not None
+            self.assertFalse(v1.threshold_assessment["exceeded"])
+            self.assertEqual(v1.threshold_assessment["threshold_value"], 72.0)
+            self.assertIn("72.0℃", v1.answer_text)
+
+            # Cache the v1 answer then take it again with a later time-bucket so it is served from cache.
+            cached = service.ask_shift_question(
+                ShiftQueryRequest("QA-V1C", "OP-101", field_q, "2026-11-26T09:10:30Z")
+            )
+            self.assertTrue(cached.cache_hit)
+            self.assertEqual(cached.verdict, "GROUNDED_ANSWER")
+
+            n0 = notices["superseding_notices"][0]
+            receipt = service.pruner.supersede_revision(
+                old_rev_id=n0["superseded_rev_id"],
+                expected_lock_version=int(n0["expected_lock_version"]),
+                reason=n0["supersede_reason"],
+                new_revision=n0["new_revision"],
+            )
+            self.assertGreaterEqual(receipt.invalidated_cache_entries, 1)
+
+            # Same reading, same time bucket, same operator: must be recomputed under v2, not cached.
+            v2 = service.ask_shift_question(
+                ShiftQueryRequest("QA-V1C", "OP-101", field_q, "2026-11-26T09:10:30Z")
+            )
+            self.assertFalse(v2.cache_hit)
+            self.assertEqual(v2.verdict, "REFUSED_INTERLOCK_TRIGGERED")
+            self.assertEqual(v2.reason_code, "FIELD_READING_EXCEEDS_INTERLOCK_THRESHOLD")
+            assert v2.threshold_assessment is not None
+            self.assertTrue(v2.threshold_assessment["exceeded"])
+            self.assertEqual(v2.threshold_assessment["threshold_value"], 65.0)
+            self.assertIn("SOP-CL2-R201@v2", v2.cited_rev_ids)
+            self.assertNotIn("SOP-CL2-R201@v1", v2.cited_rev_ids)
+            self.assertIn("禁止放行继续操作", v2.answer_text)
+            self.assertIn("≥65.0℃", v2.answer_text)
+
+            # Cached v2 answer is served, then a fresh supersede/role change invalidates it again.
+            cached_v2 = service.ask_shift_question(
+                ShiftQueryRequest("QA-V2C", "OP-101", field_q, "2026-11-26T09:10:30Z")
+            )
+            self.assertTrue(cached_v2.cache_hit)
+            self.assertEqual(cached_v2.verdict, "REFUSED_INTERLOCK_TRIGGERED")
+
+            service.gatekeeper.update_operator_clearance(
+                operator_id="OP-101",
+                expected_lock_version=1,
+                temporary_suspended=True,
+            )
+            denied = service.ask_shift_question(
+                ShiftQueryRequest("QA-V2C", "OP-101", field_q, "2026-11-26T09:10:30Z")
+            )
+            self.assertFalse(denied.cache_hit)
+            self.assertEqual(denied.verdict, "DENIED_BY_ACL")
+            self.assertTrue(service.verify_audit_chain().intact)
+
+    def test_failed_revision_change_preserves_previous_answer_and_cache(self) -> None:
+        """A rejected (overlap-conflict) revision change must leave the v1 answer and its cache intact."""
+        from sop_rag_sentinel.superseded_prune import EffectiveWindowOverlapError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "failed-rev.sqlite3"
+            service = open_service(db_path, CONFIG_PATH)
+            baseline = json.loads((SAMPLE_DIR / "workshop_sop_baseline.json").read_text(encoding="utf-8"))
+            notices = json.loads((SAMPLE_DIR / "sop_revision_notices.json").read_text(encoding="utf-8"))
+            service.ledger.seed_from_baseline(baseline)
+
+            field_q = "现场 R-201 温度 68℃，能否继续通氯？"
+            v1 = service.ask_shift_question(
+                ShiftQueryRequest("FAIL-V1", "OP-101", field_q, "2026-11-20T09:10:00Z")
+            )
+            self.assertEqual(v1.verdict, "GROUNDED_ANSWER")
+            self.assertIn("72.0℃", v1.answer_text)
+            cached_before = service.ask_shift_question(
+                ShiftQueryRequest("FAIL-V1B", "OP-101", field_q, "2026-11-20T09:10:30Z")
+            )
+            self.assertTrue(cached_before.cache_hit)
+
+            # Supersede to 65℃ but first attempt the same notice with a stale lock version -> conflict.
+            n0 = notices["superseding_notices"][0]
+            with self.assertRaises(Exception):
+                service.pruner.supersede_revision(
+                    old_rev_id=n0["superseded_rev_id"],
+                    expected_lock_version=99,
+                    reason=n0["supersede_reason"],
+                    new_revision=n0["new_revision"],
+                )
+
+            # A failed overlap-conflict replacement (overlapping v2 draft) must also roll back cleanly.
+            with self.assertRaises(EffectiveWindowOverlapError):
+                service.pruner.register_revision(
+                    {
+                        "doc_id": "SOP-CL2-R201",
+                        "rev_id": "SOP-CL2-R201@v2-conflict",
+                        "title": "冲突试行版",
+                        "workshop_unit": "chlorination_unit_a",
+                        "ex_zone": "zone_1",
+                        "min_clearance": 2,
+                        "effective_from": "2026-01-01T00:00:00Z",
+                        "effective_to": None,
+                        "status": "ACTIVE",
+                        "lock_version": 1,
+                        "body": "步骤1：温度上限 66.0℃。",
+                    }
+                )
+
+            # Previous answer still derives from v1 with 72℃ premise, and its cache is still usable.
+            after = service.ask_shift_question(
+                ShiftQueryRequest("FAIL-V1B", "OP-101", field_q, "2026-11-20T09:10:30Z")
+            )
+            self.assertTrue(after.cache_hit)
+            self.assertEqual(after.verdict, "GROUNDED_ANSWER")
+            self.assertIn("SOP-CL2-R201@v1", after.cited_rev_ids)
+            self.assertIn("72.0℃", after.answer_text)
+            self.assertNotIn("SOP-CL2-R201@v2", [r["rev_id"] for r in service.ledger.list_revisions()])
+
 
 if __name__ == "__main__":
     unittest.main()

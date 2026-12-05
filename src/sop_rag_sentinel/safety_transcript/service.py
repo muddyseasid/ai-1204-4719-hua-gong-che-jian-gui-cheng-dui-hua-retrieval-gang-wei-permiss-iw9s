@@ -150,6 +150,13 @@ class SafetyTranscriptService:
             "acl_blocked_count": len(gate_result.denied_decisions),
             "superseded_pruned_rev_ids": sorted({p.rev_id for p in prune_result.pruned_records}),
             "clause_traces": [c.to_dict() for c in verification.clause_traces],
+            "risk_notices": list(verification.risk_notices),
+            "hazard_context": verification.hazard_context,
+            "threshold_assessment": (
+                verification.threshold_assessment.to_dict()
+                if verification.threshold_assessment is not None
+                else None
+            ),
             "audit_payload": payload,
         }
         self.pruner.store_cache(
@@ -209,6 +216,9 @@ class SafetyTranscriptService:
             superseded_pruned_rev_ids=tuple(cached_payload.get("superseded_pruned_rev_ids", [])),
             clause_traces=tuple(cached_payload.get("clause_traces", [])),
             record_hash=str(stored["record_hash"]),
+            risk_notices=tuple(cached_payload.get("risk_notices", [])),
+            hazard_context=str(cached_payload.get("hazard_context", "NONE")),
+            threshold_assessment=cached_payload.get("threshold_assessment"),
         )
 
     def list_transcripts(self, limit: int = 50, session_id: str | None = None) -> list[SafetyTranscriptEntry]:

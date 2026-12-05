@@ -129,7 +129,14 @@ def run_degraded_scenario(db_path: Path, sample_dir: Path, config_path: Path) ->
     results: list[dict[str, Any]] = []
     for case in degraded["cases"]:
         cid = case["case_id"]
-        if cid in {"DEG-EX-UNAUTH", "DEG-TEMP-SUSPEND", "DEG-HAZARD-OOD", "DEG-LOOP-COREF"}:
+        if cid in {
+            "DEG-EX-UNAUTH",
+            "DEG-TEMP-SUSPEND",
+            "DEG-HAZARD-OOD",
+            "DEG-LOOP-COREF",
+            "DEG-TRAINING-CITATION",
+            "DEG-FIELD-THRESHOLD",
+        }:
             req = ShiftQueryRequest(
                 session_id=f"DEG-{cid}",
                 operator_id=case["operator_id"],
@@ -147,6 +154,10 @@ def run_degraded_scenario(db_path: Path, sample_dir: Path, config_path: Path) ->
                     "refused": resp.refused,
                     "rewritten_query": resp.rewritten_query,
                     "cited_rev_ids": list(resp.cited_rev_ids),
+                    "hazard_context": resp.hazard_context,
+                    "threshold_assessment": resp.threshold_assessment,
+                    "risk_notices": list(resp.risk_notices),
+                    "answer_text": resp.answer_text,
                 }
             )
         elif cid == "DEG-OVERLAP-WINDOW":

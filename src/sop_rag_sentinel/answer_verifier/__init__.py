@@ -3,6 +3,7 @@
 from sop_rag_sentinel.answer_verifier.contracts import (
     CalibrationSummary,
     ClauseTrace,
+    InterlockThresholdAssessment,
     VerificationConfig,
     VerificationResult,
 )
@@ -12,6 +13,7 @@ __all__ = [
     "AnswerVerifierService",
     "CalibrationSummary",
     "ClauseTrace",
+    "InterlockThresholdAssessment",
     "VerificationConfig",
     "VerificationResult",
 ]
